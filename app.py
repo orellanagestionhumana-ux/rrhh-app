@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from datetime import datetime
 import pandas as pd
@@ -8,6 +9,27 @@ DB_NAME = "gestion_personal.db"
 EXCEL_NAME = "carga_real.xlsx"
 
 st.set_page_config(page_title="RRHH - Gestión y Chat IA", layout="wide")
+
+
+def obtener_api_key():
+    # 1. Leer desde Streamlit Community Cloud Secrets
+    try:
+        if "GEMINI_API_KEY" in st.secrets and str(st.secrets["GEMINI_API_KEY"]).strip():
+            return str(st.secrets["GEMINI_API_KEY"]).strip()
+    except Exception:
+        pass
+
+    # 2. Leer desde variable de entorno
+    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env_key:
+        return env_key
+
+    # 3. Respaldo manual en la barra lateral
+    return st.text_input(
+        "Tu Gemini API Key",
+        type="password",
+        help="Pega tu clave de Google AI Studio si no está configurada en Secrets"
+    )
 
 
 # --- 1. BASE DE DATOS ---
@@ -52,6 +74,14 @@ def vaciar_bd():
         conn.execute("DELETE FROM vacaciones")
         conn.execute("DELETE FROM personal")
         conn.commit()
+
+
+def bd_tiene_personal():
+    with conectar() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT COUNT(*) FROM personal")
+        total = cur.fetchone()[0]
+        return total > 0
 
 
 def _limpiar_fecha(val):
@@ -161,7 +191,6 @@ def obtener_vacaciones_con_estado():
     if df_v.empty:
         return df_v
 
-    # Evitar duplicar filas de vacaciones si una cédula tiene más de una fila en PERSONAL
     df_p_unico = df_p.drop_duplicates(subset=["cedula"], keep="first")
     df = df_v.merge(df_p_unico, on="cedula", how="left")
     df["nombre"] = df["nombre"].fillna("Sin registro en PERSONAL")
@@ -189,11 +218,17 @@ def obtener_vacaciones_con_estado():
 
 # --- 2. INICIALIZACIÓN ---
 inicializar_bd()
+if not bd_tiene_personal() and os.path.exists(EXCEL_NAME):
+    try:
+        importar_excel_real(EXCEL_NAME)
+    except Exception:
+        pass
+
 st.title("Gestión de Personal y Vacaciones")
 
 with st.sidebar:
     st.header("Configuración de IA")
-    api_key = st.text_input("Tu Gemini API Key", type="password", help="Pega tu clave de Google AI Studio")
+    api_key = obtener_api_key()
 
     st.divider()
     st.header("Carga desde Excel")
@@ -303,7 +338,7 @@ with tab_chat:
 
         with st.chat_message("assistant"):
             if not api_key:
-                respuesta = "Por favor, pega tu **Gemini API Key** en la barra lateral izquierda para activar el chat."
+                respuesta = "Por favor, configura `GEMINI_API_KEY` en Secrets o pégala en la barra lateral izquierda para activar el chat."
             else:
                 try:
                     txt_personal = obtener_personal().to_csv(index=False)
